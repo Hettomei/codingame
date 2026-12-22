@@ -15,6 +15,10 @@ public class SendFileAdapter extends RecyclerView.Adapter<SendFileAdapter.ViewHo
     private final List<SendFileInfo> items;
     private final OnItemClickListener listener;
 
+    public interface OnItemClickListener {
+        void onItemClick(SendFileInfo item);
+    }
+
     public SendFileAdapter(List<SendFileInfo> items, OnItemClickListener listener) {
         this.items = items;
         this.listener = listener;
@@ -42,21 +46,17 @@ public class SendFileAdapter extends RecyclerView.Adapter<SendFileAdapter.ViewHo
 
     private int getColorForState(SendFileInfo.State state) {
         switch (state) {
-            case A_ENVOYER:
-                return Color.parseColor("#2196F3"); // bleu
-            case NE_PAS_ENVOYER:
-                return Color.parseColor("#4CAF50"); // vert
-            case ENVOI_OK:
-                return Color.parseColor("#4CAF50"); // vert
-            case ENVOI_KO:
-                return Color.parseColor("#F44336"); // rouge
+            case SELECTED:
+                return Color.parseColor("#9E9E9E"); // Gray
+            case SENDING:
+                return Color.parseColor("#00BCD4"); // Cyan
+            case SENT:
+                return Color.parseColor("#4CAF50"); // Green
+            case PROBLEM:
+                return Color.parseColor("#FF9800"); // Orange
             default:
                 return Color.WHITE;
         }
-    }
-
-    public interface OnItemClickListener {
-        void onItemClick(SendFileInfo item);
     }
 
     static class ViewHolder extends RecyclerView.ViewHolder {

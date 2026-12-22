@@ -32,6 +32,10 @@ public class MyFile {
         return uri;
     }
 
+    public long getSize() {
+        return size;
+    }
+
     public String debug(ContentResolver resolver) {
         StringBuilder sb = new StringBuilder();
         String dateString = (dateTaken > 0) ? dateFormat.format(new Date(dateTaken)) : "Aucune date";

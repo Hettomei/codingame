@@ -2,6 +2,7 @@ package com.equipothee.helloworld;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -12,10 +13,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.KeyEvent;
-import android.widget.EditText;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -29,9 +31,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
@@ -39,21 +39,20 @@ public class MainActivity extends Activity {
     private static final int PICK_IMAGES = 1;
     private static final int PERMISSION_REQUEST_CODE = 100;
     private static final SimpleDateFormat classicTimeFormat = new SimpleDateFormat("HH:mm:ss", Locale.getDefault());
-    // Constantes pour la sauvegarde
+    
     private static final String PREFS_NAME = "AppPrefs";
     private static final String KEY_URL = "target_url";
     private static final String DEFAULT_URL = "http://192.168.1.15:8000/upload";
-
     private static final String KEY_PREFIX = "key_prefix";
     private static final String DEFAULT_PREFIX = "name";
     private static final String KEY_SEARCH = "target_search";
+
     public Handler mainHandler;
-    private EditText urlField;
-    private EditText searchField;
-    private TextView logView;
-    private ScrollView scrollView;
     private FileSelector fs;
-    private Set<MyFile> myFiles;
+    private List<SendFileInfo> sendFilesList;
+    private SendFileAdapter adapter;
+    private TextView tvConfigSummary;
+    private TextView tvFileCount;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -62,43 +61,87 @@ public class MainActivity extends Activity {
 
         mainHandler = new Handler(Looper.getMainLooper());
         fs = new FileSelector(this);
-        logView = findViewById(R.id.logView);
-        scrollView = findViewById(R.id.scrollView);
-        urlField = findViewById(R.id.urlField);
-        searchField = findViewById(R.id.searchField);
-        EditText prefixField = findViewById(R.id.prefixField);
+        tvConfigSummary = findViewById(R.id.tvConfigSummary);
+        tvFileCount = findViewById(R.id.tvFileCount);
+        RecyclerView recyclerViewFiles = findViewById(R.id.recyclerViewFiles);
 
-        myFiles = new HashSet<>();
+        sendFilesList = new ArrayList<>();
+        adapter = new SendFileAdapter(sendFilesList, this::showFileDetailDialog);
+        recyclerViewFiles.setLayoutManager(new LinearLayoutManager(this));
+        recyclerViewFiles.setAdapter(adapter);
 
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        urlField.setText(prefs.getString(KEY_URL, DEFAULT_URL));
-        prefixField.setText(prefs.getString(KEY_PREFIX, DEFAULT_PREFIX));
-        searchField.setText(prefs.getString(KEY_SEARCH, getDefaultSearch()));
-
-        findViewById(R.id.btnResetUrl).setOnClickListener(v -> {
-            urlField.setText(DEFAULT_URL);
-            savePref(KEY_URL, DEFAULT_URL);
+        findViewById(R.id.btnSettings).setOnClickListener(v -> {
+            Intent intent = new Intent(MainActivity.this, SettingsActivity.class);
+            startActivity(intent);
         });
 
-        findViewById(R.id.btnResetPrefix).setOnClickListener(v -> {
-            prefixField.setText(DEFAULT_PREFIX);
-            savePref(KEY_PREFIX, DEFAULT_PREFIX);
-        });
-
-        findViewById(R.id.btnResetSearch).setOnClickListener(v -> {
-            searchField.setText(getDefaultSearch());
-            savePref(KEY_SEARCH, getDefaultSearch());
+        findViewById(R.id.btnLogs).setOnClickListener(v -> {
+            Intent intent = new Intent(MainActivity.this, LogActivity.class);
+            startActivity(intent);
         });
 
         findViewById(R.id.btnSelectionManuelle).setOnClickListener(v -> pickFiles());
         findViewById(R.id.btnSelectionAuto).setOnClickListener(v -> checkPermissionAndProceed());
         findViewById(R.id.btnSend).setOnClickListener(v -> actionSend());
         findViewById(R.id.btnVider).setOnClickListener(v -> actionClear());
+
+        updateFileUi();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        updateConfigSummary();
+    }
+
+    private void updateConfigSummary() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String url = prefs.getString(KEY_URL, DEFAULT_URL);
+        String prefix = prefs.getString(KEY_PREFIX, DEFAULT_PREFIX);
+        String search = prefs.getString(KEY_SEARCH, getDefaultSearch());
+
+        String summary = url + " | " + prefix + " | " + search;
+        if (tvConfigSummary != null) {
+            tvConfigSummary.setText(summary);
+        }
+    }
+
+    private void updateFileUi() {
+        mainHandler.post(() -> {
+            if (sendFilesList.isEmpty()) {
+                tvFileCount.setText("0 files");
+            } else {
+                tvFileCount.setText(sendFilesList.size() + " files");
+            }
+            adapter.notifyDataSetChanged();
+        });
+    }
+
+    private void showFileDetailDialog(SendFileInfo item) {
+        MyFile myFile = item.getMyFile();
+        double sizeInMb = myFile.getSize() / (1024.0 * 1024.0);
+        String details = "Name: " + myFile.getFileName() + "\n"
+                + "MimeType: " + myFile.getMimeType(getContentResolver()) + "\n"
+                + "Size: " + String.format(Locale.getDefault(), "%.2f MB", sizeInMb) + "\n"
+                + "Uri: " + myFile.getUri() + "\n"
+                + "State: " + item.getState() + "\n"
+                + "Date Sent: " + item.getDateSentFormatted();
+
+        new AlertDialog.Builder(this)
+                .setTitle("File Details")
+                .setMessage(details)
+                .setPositiveButton("OK", (dialog, which) -> dialog.dismiss())
+                .show();
     }
 
     private String getDefaultSearch() {
         String dateString = new SimpleDateFormat("yyyyMM", Locale.getDefault()).format(new Date());
         return "PXL_" + dateString + "%";
+    }
+
+    private String getSearchQuery() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        return prefs.getString(KEY_SEARCH, getDefaultSearch());
     }
 
     private void checkPermissionAndProceed() {
@@ -132,20 +175,24 @@ public class MainActivity extends Activity {
     }
 
     private void getCurrentSearch() {
-        myFiles.addAll(fs.getCurrentMonth(searchField.getText().toString()));
+        List<MyFile> found = fs.getCurrentMonth(getSearchQuery());
+        for (MyFile f : found) {
+            SendFileInfo info = new SendFileInfo(f);
+            if (!sendFilesList.contains(info)) {
+                sendFilesList.add(info);
+            }
+        }
+        updateFileUi();
         printFileNames();
     }
 
     private void actionSend() {
-        savePref(KEY_URL, urlField.getText().toString().trim());
-        savePref(KEY_SEARCH, searchField.getText().toString());
-        savePref(KEY_PREFIX, getPrefixText()); // On remet aussi à zéro la sauvegarde
-
-        new Thread(() -> sendAll(myFiles)).start();
+        new Thread(() -> sendAll(sendFilesList)).start();
     }
 
     private void actionClear() {
-        myFiles.clear();
+        sendFilesList.clear();
+        updateFileUi();
         printFileNames();
     }
 
@@ -155,18 +202,11 @@ public class MainActivity extends Activity {
 
         if (requestCode == PERMISSION_REQUEST_CODE) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                // L'utilisateur a dit OUI
                 getCurrentSearch();
             } else {
-                // L'utilisateur a dit NON
                 reportError("NoPermision", "Permission refusée. Impossible de scanner les photos.");
             }
         }
-    }
-
-    private void savePref(String key, String url) {
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        prefs.edit().putString(key, url).apply();
     }
 
     private void pickFiles() {
@@ -192,7 +232,10 @@ public class MainActivity extends Activity {
                 uri = data.getClipData().getItemAt(i).getUri();
                 MyFile file = fs.getFile(uri);
                 if (file != null) {
-                    myFiles.add(file);
+                    SendFileInfo info = new SendFileInfo(file);
+                    if (!sendFilesList.contains(info)) {
+                        sendFilesList.add(info);
+                    }
                 } else {
                     logMessage("Impossible de récupérer le fichier pour l'uri: " + uri);
                 }
@@ -201,7 +244,10 @@ public class MainActivity extends Activity {
             uri = data.getData();
             MyFile file = fs.getFile(uri);
             if (file != null) {
-                myFiles.add(file);
+                SendFileInfo info = new SendFileInfo(file);
+                if (!sendFilesList.contains(info)) {
+                    sendFilesList.add(info);
+                }
             } else {
                 logMessage("Impossible de récupérer le fichier pour l'uri: " + uri);
             }
@@ -209,33 +255,47 @@ public class MainActivity extends Activity {
             reportError("StrangeHappening", "Normalement vous ne devriez pas voir ce message.");
         }
 
+        updateFileUi();
         printFileNames();
     }
 
     private void printFileNames() {
         StringBuilder sb = new StringBuilder();
-        for (MyFile myFile : myFiles) {
-            if (myFile != null) {
-                sb.append(myFile.getFileName()).append("\n");
+        for (SendFileInfo info : sendFilesList) {
+            if (info != null) {
+                sb.append(info.getFileName()).append("\n");
             }
         }
-        sb.append(myFiles.size()).append(" fichiers").append("\n");
+        sb.append(sendFilesList.size()).append(" fichiers").append("\n");
         displayMessage(sb.toString());
     }
 
-    private void sendAll(Set<MyFile> myFiles) {
-        String targetUrl = urlField.getText().toString().trim();
+    private void sendAll(List<SendFileInfo> files) {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String targetUrl = prefs.getString(KEY_URL, DEFAULT_URL).trim();
         logMessage("sent to " + targetUrl);
 
-        List<MyFile> sorted = new ArrayList<>(myFiles);
-        sorted.sort(Comparator.comparing(MyFile::getFileName, String.CASE_INSENSITIVE_ORDER));
+        List<SendFileInfo> sorted = new ArrayList<>(files);
+        sorted.sort(Comparator.comparing(SendFileInfo::getFileName, String.CASE_INSENSITIVE_ORDER));
 
-        for (MyFile myFile : sorted) {
-            logMessage(myFile.debug(getContentResolver()));
-            boolean ok = sendPhoto(myFile, targetUrl);
-            String line = myFile.getFileName() + " : " + (ok ? "OK" : "KO");
+        for (SendFileInfo item : sorted) {
+            item.setState(SendFileInfo.State.SENDING);
+            updateFileUi();
+
+            logMessage(item.getMyFile().debug(getContentResolver()));
+            boolean ok = sendPhoto(item.getMyFile(), targetUrl);
+            if (ok) {
+                item.setState(SendFileInfo.State.SENT);
+            } else {
+                item.setState(SendFileInfo.State.PROBLEM);
+            }
+            updateFileUi();
+
+            String line = item.getFileName() + " : " + (ok ? "OK" : "KO");
             logMessage(line);
         }
+
+        mainHandler.post(() -> Toast.makeText(MainActivity.this, "Everything is sent", Toast.LENGTH_LONG).show());
     }
 
     private boolean sendPhoto(MyFile myFile, String targetUrl) {
@@ -250,7 +310,6 @@ public class MainActivity extends Activity {
             conn.setConnectTimeout(10_000);
             conn.setReadTimeout(30_000);
 
-            // --- Streaming sans bufferiser tout en RAM ---
             conn.setChunkedStreamingMode(8192);
 
             try (OutputStream out = new BufferedOutputStream(conn.getOutputStream())) {
@@ -259,14 +318,12 @@ public class MainActivity extends Activity {
                         + getPrefixText() + "\r\n";
                 out.write(prefixPart.getBytes(StandardCharsets.UTF_8));
 
-                // Part header
                 String partHeader = "--" + boundary + "\r\n"
                         + "Content-Disposition: form-data; name=\"any\"; filename=\""
                         + myFile.getFileName() + "\"\r\n"
                         + "Content-Type: " + myFile.getMimeType(getContentResolver()) + "\r\n\r\n";
                 out.write(partHeader.getBytes(StandardCharsets.UTF_8));
 
-                // Données fichier
                 try (InputStream in = new BufferedInputStream(
                         getContentResolver().openInputStream(myFile.getUri()))) {
                     if (in == null)
@@ -277,13 +334,11 @@ public class MainActivity extends Activity {
                         out.write(buf, 0, len);
                 }
 
-                // Part footer
                 out.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
             }
 
             int code = conn.getResponseCode();
 
-            // --- Lire le body d'erreur pour faciliter le debug ---
             if (code < 200 || code >= 300) {
                 InputStream err = conn.getErrorStream();
                 if (err != null) {
@@ -299,13 +354,13 @@ public class MainActivity extends Activity {
             logException(e);
             return false;
         } finally {
-            if (conn != null) conn.disconnect();  // ← toujours libéré
+            if (conn != null) conn.disconnect();
         }
     }
 
     private String getPrefixText() {
-        EditText prefixField = findViewById(R.id.prefixField);
-        return prefixField.getText().toString();
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        return prefs.getString(KEY_PREFIX, DEFAULT_PREFIX);
     }
 
     public void logException(Exception e) {
@@ -315,39 +370,23 @@ public class MainActivity extends Activity {
     public void reportError(String tag, Throwable t) {
         Log.e(tag, "An error occurred: " + t.getMessage(), t);
         String errorMsg = "[" + classicTimeFormat.format(new Date()) + "] ERROR: " + t.getClass().getSimpleName() + " " + t.getMessage() + "\n";
-        
-        mainHandler.post(() -> {
-            logView.append(errorMsg);
-            scrollView.post(() -> scrollView.fullScroll(ScrollView.FOCUS_DOWN));
-            Toast.makeText(MainActivity.this, t.getMessage(), Toast.LENGTH_LONG).show();
-        });
+        LogManager.getInstance().appendLog(errorMsg);
     }
 
     public void reportError(String tag, String msg) {
         Log.e(tag, "An error occurred: " + msg);
         String errorMsg = "[" + classicTimeFormat.format(new Date()) + "] ERROR: " + tag + " " + msg + "\n";
-
-        mainHandler.post(() -> {
-            logView.append(errorMsg);
-            scrollView.post(() -> scrollView.fullScroll(ScrollView.FOCUS_DOWN));
-            Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
-        });
+        LogManager.getInstance().appendLog(errorMsg);
     }
 
     public void logMessage(String str) {
         String line = "[" + classicTimeFormat.format(new Date()) + "] " + str + "\n";
-        mainHandler.post(() -> {
-            logView.append(line);
-            scrollView.post(() -> scrollView.fullScroll(ScrollView.FOCUS_DOWN));
-        });
+        LogManager.getInstance().appendLog(line);
     }
 
     public void displayMessage(String str) {
         String line = str + "\n";
-        mainHandler.post(() -> {
-            logView.append(line);
-            scrollView.post(() -> scrollView.fullScroll(ScrollView.FOCUS_DOWN));
-        });
+        LogManager.getInstance().appendLog(line);
     }
 
     @Override
@@ -358,5 +397,4 @@ public class MainActivity extends Activity {
         }
         return super.onKeyDown(keyCode, event);
     }
-
 }
